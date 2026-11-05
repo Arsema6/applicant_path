@@ -6,7 +6,7 @@ from typing import Dict, Any
 from dotenv import load_dotenv
 
 from models.field_definitions import FIELD_DEFINITIONS
-from domain.contradictions import detect_contradictions
+from domain.validation import validate_application
 
 # Load variables from .env
 load_dotenv()
@@ -508,77 +508,15 @@ def _extract_numeric_value(value: Any) -> float | None:
 
 def validate_evidence(evidence: dict) -> list[str]:
     """Validate the extracted evidence before final submission."""
-    if not isinstance(evidence, dict):
+    result = validate_application(evidence)
+    if any(issue.code == "INVALID_APPLICATION_STATE" for issue in result.issues):
         return ["evidence: application state is invalid"]
-
-    issues: list[str] = []
-
-    for field in FIELD_DEFINITIONS:
-        entry = evidence.get(field) or {}
-        status = entry.get("status", "missing")
-        value = _clean_value(entry.get("value"))
-
-        if value is None or status in {"missing", "unverified", "contradictory"}:
-            if field in {
-                "company_name",
-                "registration_number",
-                "address",
-                "mobile_number",
-                "email",
-                "business_organization",
-                "years_in_operation",
-                "business_type",
-                "company_overview",
-                "market_overview",
-                "motivation_to_apply",
-                "personal_involvement",
-                "short_term_goals",
-                "long_term_goals",
-                "products_services",
-                "problems_to_address",
-                "social_environmental_impact",
-                "occupational_safety_health",
-            }:
-                issues.append(f"{field}: required field is missing or incomplete")
-            continue
-
-        if field in {"mobile_number"}:
-            digits = re.sub(r"\D", "", value)
-            if len(digits) < 7:
-                issues.append(f"{field}: mobile number looks invalid")
-
-        if field == "email":
-            if not re.fullmatch(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value):
-                issues.append(f"{field}: email format is invalid")
-
-        if field in {"years_in_operation"}:
-            numeric = _extract_numeric_value(value)
-            if numeric is None or numeric < 0:
-                issues.append(f"{field}: years in operation must be a non-negative number")
-
-        if field.endswith("_percent"):
-            numeric = _extract_numeric_value(value)
-            if numeric is None or numeric < 0 or numeric > 100:
-                issues.append(f"{field}: percent value must be between 0 and 100")
-
-        if field.startswith(("sales_", "employees_", "female_employees_", "youth_employees_")) or field in {
-            "sales_current",
-            "employees_current",
-            "female_employees_current",
-            "youth_employees_current",
-            "jobs_to_create",
-            "local_raw_material_percentage",
-        }:
-            numeric = _extract_numeric_value(value)
-            if numeric is None or numeric < 0:
-                issues.append(f"{field}: value must be a non-negative number")
-
-    issues.extend(
-        f"{contradiction.code}: {contradiction.message}"
-        for contradiction in detect_contradictions(evidence)
-    )
-
-    return issues
+    return [
+        issue.message
+        if issue.code.startswith("REQUIRED_")
+        else f"{issue.code}: {issue.message}"
+        for issue in result.issues
+    ]
 
 
 def resolve_followup_value(previous_entry: dict | None, new_value: Any, source: str = "follow_up") -> dict:

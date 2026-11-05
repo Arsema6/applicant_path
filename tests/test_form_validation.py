@@ -1,6 +1,7 @@
 from agents.form_integration import validate_evidence, resolve_followup_value
 from domain.contradictions import detect_contradictions
 from domain.eligibility import evaluate_eligibility
+from domain.validation import validate_application
 from models.schema import (
     CountEvidence,
     MoneyEvidence,
@@ -91,6 +92,27 @@ def test_eligibility_blocks_contradictory_evidence():
 
     assert result.eligible is False
     assert result.issues[0].code == "CONTRADICTORY_EVIDENCE"
+
+
+def test_structured_validation_exposes_fields_and_resolution():
+    result = validate_application(
+        {
+            "company_name": _established("Almaz Spice Mill"),
+            "years_in_operation": _established("-2"),
+        }
+    )
+
+    issue = next(item for item in result.issues if item.code == "INVALID_YEARS_IN_OPERATION")
+    assert result.valid is False
+    assert issue.fields == ("years_in_operation",)
+    assert issue.resolution
+
+
+def test_structured_validation_reports_invalid_state():
+    result = validate_application(None)
+
+    assert result.valid is False
+    assert result.errors[0].code == "INVALID_APPLICATION_STATE"
 
 
 def test_typed_evidence_normalizes_numeric_strings():
