@@ -380,6 +380,12 @@ impact-application-ai/
 │   ├── reviewer.py
 │   └── validation.py
 │
+├── api/
+│   └── app.py
+│
+├── evaluation/
+│   └── metrics.py
+│
 ├── .env
 ├── .gitignore
 ├── requirements.txt
@@ -407,6 +413,30 @@ contradictions for applicant or reviewer inspection.
 Arithmetic, routing, exclusions, and ranking are implemented as testable
 domain rules rather than hidden inside an AI prompt. A model can later assist
 with explanations, but it cannot silently change eligibility or scores.
+
+## HTTP API
+
+The production-facing interface is `api/app.py`. Run it locally with:
+
+```bash
+uvicorn api.app:app --reload
+```
+
+Core endpoints:
+
+```text
+GET  /health
+POST /applications/{id}
+GET  /applications/{id}
+POST /applications/{id}/follow-ups
+POST /applications/{id}/review
+GET  /applications/{id}/events
+GET  /applications/{id}/reviews
+```
+
+The API uses the same domain modules as the Streamlit interface, so validation,
+contradiction handling, eligibility, scoring, and persistence do not diverge
+between clients.
 
 ## Persistence and auditability
 
@@ -711,6 +741,10 @@ The applicant remains in control of the information and can review the final app
 * AI-generated extraction should remain reviewable by the applicant.
 * Internet connectivity is required for cloud AI services.
 * API availability and rate limits depend on the external services being used.
+* The API currently has no authentication; add organization-aware JWT/RBAC
+  before handling real applicant data.
+* SQLite is appropriate for local development and a single-node demo, not
+  high-concurrency production deployment.
 
 ---
 
@@ -726,6 +760,34 @@ The applicant remains in control of the information and can review the final app
 * Funding-readiness scoring
 * Human reviewer dashboard
 * Persistent application history
+* Authentication and role-based access control
+* PostgreSQL storage and object storage for uploaded evidence
+
+## Evaluation and portfolio evidence
+
+`evaluation/metrics.py` provides a reproducible extraction evaluation metric
+for labeled fixtures. Track at least:
+
+- Field extraction accuracy.
+- Numeric extraction accuracy.
+- Unsupported claim rate.
+- Contradiction detection precision and recall.
+- Reviewer agreement with the configured grid.
+- Processing latency and cost per application.
+
+The most important safety metric is unsupported claim rate: values that the
+applicant did not provide must remain missing or unverified rather than being
+invented by the model.
+
+## Deployment
+
+The repository includes a `Dockerfile`, `.env.example`, and GitHub Actions
+workflow. Build and run the API with:
+
+```bash
+docker build -t impact-application-ai .
+docker run --env-file .env -p 8000:8000 impact-application-ai
+```
 * Integration with additional funding platforms
 
 ---
