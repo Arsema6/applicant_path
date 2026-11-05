@@ -1,6 +1,12 @@
 from agents.form_integration import validate_evidence, resolve_followup_value
 from domain.contradictions import detect_contradictions
 from domain.eligibility import evaluate_eligibility
+from models.schema import (
+    CountEvidence,
+    MoneyEvidence,
+    PercentageEvidence,
+    YearsEvidence,
+)
 
 
 def test_validate_evidence_flags_invalid_numeric_field():
@@ -85,3 +91,25 @@ def test_eligibility_blocks_contradictory_evidence():
 
     assert result.eligible is False
     assert result.issues[0].code == "CONTRADICTORY_EVIDENCE"
+
+
+def test_typed_evidence_normalizes_numeric_strings():
+    assert CountEvidence(value="8").value == 8
+    assert MoneyEvidence(value="1500000").value == 1500000
+    assert PercentageEvidence(value="65").value == 65
+    assert YearsEvidence(value="5").value == 5
+
+
+def test_typed_evidence_rejects_invalid_ranges():
+    for model, value in (
+        (CountEvidence, -1),
+        (MoneyEvidence, -1),
+        (PercentageEvidence, 101),
+        (YearsEvidence, -1),
+    ):
+        try:
+            model(value=value)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{model.__name__} accepted invalid value {value}")

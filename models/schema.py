@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Optional, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -42,6 +43,30 @@ class EvidenceField(BaseModel):
     citation: Optional[EvidenceCitation] = None
 
 
+class CountEvidence(EvidenceField):
+    """Evidence whose value is a non-negative whole-number count."""
+
+    value: Optional[int] = Field(default=None, ge=0)
+
+
+class PercentageEvidence(EvidenceField):
+    """Evidence whose value is a percentage from 0 to 100."""
+
+    value: Optional[Decimal] = Field(default=None, ge=0, le=100)
+
+
+class MoneyEvidence(EvidenceField):
+    """Evidence whose value is a non-negative amount in ETB."""
+
+    value: Optional[Decimal] = Field(default=None, ge=0)
+
+
+class YearsEvidence(EvidenceField):
+    """Evidence whose value is a non-negative number of years."""
+
+    value: Optional[Decimal] = Field(default=None, ge=0)
+
+
 class ProductService(BaseModel):
     product_service: EvidenceField
     market_served: EvidenceField
@@ -56,8 +81,8 @@ class ManagementMember(BaseModel):
 
 class Equipment(BaseModel):
     description: EvidenceField
-    quantity: EvidenceField
-    estimated_total_price_etb: EvidenceField
+    quantity: CountEvidence
+    estimated_total_price_etb: MoneyEvidence
     purpose: EvidenceField
 
 
@@ -68,7 +93,7 @@ class ConsultantRequest(BaseModel):
 
 class NewJob(BaseModel):
     position: EvidenceField
-    number_of_jobs: EvidenceField
+    number_of_jobs: CountEvidence
 
 
 class CompanyProfile(BaseModel):
@@ -78,36 +103,36 @@ class CompanyProfile(BaseModel):
     mobile_number: EvidenceField
     email: EvidenceField
     business_organization: EvidenceField
-    years_in_operation: EvidenceField
+    years_in_operation: YearsEvidence
     business_type: EvidenceField
-    women_ownership_percent: EvidenceField
-    men_ownership_percent: EvidenceField
+    women_ownership_percent: PercentageEvidence
+    men_ownership_percent: PercentageEvidence
 
 
 class GrowthIndicators(BaseModel):
-    sales_2022: EvidenceField
-    sales_2023: EvidenceField
-    sales_2024: EvidenceField
-    sales_2025: EvidenceField
-    sales_2026: EvidenceField
+    sales_2022: MoneyEvidence
+    sales_2023: MoneyEvidence
+    sales_2024: MoneyEvidence
+    sales_2025: MoneyEvidence
+    sales_2026: MoneyEvidence
 
-    employees_2022: EvidenceField
-    employees_2023: EvidenceField
-    employees_2024: EvidenceField
-    employees_2025: EvidenceField
-    employees_2026: EvidenceField
+    employees_2022: CountEvidence
+    employees_2023: CountEvidence
+    employees_2024: CountEvidence
+    employees_2025: CountEvidence
+    employees_2026: CountEvidence
 
-    female_employees_2022: EvidenceField
-    female_employees_2023: EvidenceField
-    female_employees_2024: EvidenceField
-    female_employees_2025: EvidenceField
-    female_employees_2026: EvidenceField
+    female_employees_2022: CountEvidence
+    female_employees_2023: CountEvidence
+    female_employees_2024: CountEvidence
+    female_employees_2025: CountEvidence
+    female_employees_2026: CountEvidence
 
-    youth_employees_2022: EvidenceField
-    youth_employees_2023: EvidenceField
-    youth_employees_2024: EvidenceField
-    youth_employees_2025: EvidenceField
-    youth_employees_2026: EvidenceField
+    youth_employees_2022: CountEvidence
+    youth_employees_2023: CountEvidence
+    youth_employees_2024: CountEvidence
+    youth_employees_2025: CountEvidence
+    youth_employees_2026: CountEvidence
 
 
 class Application(BaseModel):
@@ -141,7 +166,7 @@ class Application(BaseModel):
     product_service_uniqueness: EvidenceField
 
     # 1.7
-    local_raw_material_percentage: EvidenceField
+    local_raw_material_percentage: PercentageEvidence
 
     # 1.8
     management_team: list[ManagementMember] = Field(
