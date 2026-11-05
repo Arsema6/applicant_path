@@ -248,3 +248,29 @@ def test_api_supports_admin_user_provisioning_and_token_validation():
         assert blocked.status_code == 429
     finally:
         path.unlink(missing_ok=True)
+
+
+def test_api_health_readiness_and_request_id():
+    path = Path.cwd() / f".test-api-{uuid4().hex}.sqlite3"
+    try:
+        client, _, tokens = _client(path)
+        response = client.get("/health", headers={"X-Request-ID": "request-123"})
+        assert response.status_code == 200
+        assert response.headers["X-Request-ID"] == "request-123"
+
+        ready = client.get("/ready")
+        assert ready.status_code == 200
+        assert ready.json() == {"status": "ready"}
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_api_readiness_rejects_missing_jwt_configuration():
+    path = Path.cwd() / f".test-api-{uuid4().hex}.sqlite3"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        client = TestClient(create_app(repository, jwt_secret=""))
+        response = client.get("/ready")
+        assert response.status_code == 503
+    finally:
+        path.unlink(missing_ok=True)

@@ -426,6 +426,7 @@ Core endpoints:
 
 ```text
 GET  /health
+GET  /ready
 GET  /applications
 POST /applications/{id}
 GET  /applications/{id}
@@ -469,6 +470,13 @@ Set `JWT_SECRET_KEY` to a long random value before running the API. Passwords
 are hashed with `scrypt`; plaintext passwords are never stored. This is a
 baseline implementation, not a replacement for an identity provider in a
 large deployment.
+
+`/health` is a liveness check. `/ready` is a readiness check: it verifies that
+authentication is configured and application storage can be queried. The
+container health check uses `/ready`, so orchestration can avoid routing
+traffic to an unconfigured or unavailable instance. Every response includes an
+`X-Request-ID` header; clients may provide one to correlate logs and support
+requests.
 
 Login has a built-in brute-force throttle (failed-attempt window limiter) and
 token verification rejects invalid and expired signatures.

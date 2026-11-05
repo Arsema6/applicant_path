@@ -1,6 +1,7 @@
 """FastAPI interface over the domain workflow and SQLite repository."""
 
 import os
+import logging
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -55,6 +56,7 @@ class BatchReviewRequest(BaseModel):
 
 
 security = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 
 
 class LoginRateLimiter:
@@ -121,6 +123,14 @@ def create_app(
     app.state.login_limiter = LoginRateLimiter()
     _maybe_bootstrap_admin(repository)
 
+    @app.middleware("http")
+    async def request_context(request, call_next):
+        request_id = request.headers.get("X-Request-ID") or uuid4().hex
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
     def current_user(
         credentials: HTTPAuthorizationCredentials | None = Depends(security),
     ) -> User:
@@ -170,6 +180,25 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/ready")
+    def readiness() -> dict[str, str]:
+        """Report whether required runtime dependencies are available."""
+
+        if not app.state.jwt_secret:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication is not configured",
+            )
+        try:
+            repository.list_application_summaries(limit=1)
+        except Exception as error:
+            logger.exception("Repository readiness check failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Application storage is unavailable",
+            ) from error
+        return {"status": "ready"}
 
     @app.post("/auth/login")
     def login(request: LoginRequest) -> dict[str, Any]:

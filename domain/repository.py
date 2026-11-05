@@ -23,6 +23,16 @@ class ApplicationSummary:
 
 
 class ApplicationRepository(Protocol):
+    def list_application_summaries(
+        self,
+        *,
+        organization_id: str | None = None,
+        owner_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[ApplicationSummary]:
+        """List application metadata with optional organization, owner, and status filters."""
+
     def create_user(
         self,
         user_id: str,
@@ -54,16 +64,6 @@ class ApplicationRepository(Protocol):
 
     def get_application_access(self, application_id: str) -> tuple[str | None, str | None] | None:
         """Return access metadata for one application."""
-
-    def list_application_summaries(
-        self,
-        *,
-        organization_id: str | None = None,
-        owner_id: str | None = None,
-        status: str | None = None,
-        limit: int = 50,
-    ) -> list[ApplicationSummary]:
-        """List application metadata with optional organization, owner, and status filters."""
 
     def record_event(
         self,
