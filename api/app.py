@@ -1,7 +1,10 @@
 """FastAPI interface over the domain workflow and SQLite repository."""
 
 import os
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,9 +16,10 @@ from domain.application_state import (
     record_follow_up_answer,
     refresh_status,
 )
-from domain.auth import User, create_access_token, decode_access_token, default_jwt_secret
+from domain.auth import User, create_access_token, decode_access_token
 from domain.persistence import SQLiteApplicationRepository
-from domain.reviewer import review_application
+from domain.repository import ApplicationRepository
+from domain.reviewer import review_application, review_batch
 
 
 class EvidenceRequest(BaseModel):
@@ -36,11 +40,72 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=100)
+    password: str = Field(min_length=10)
+    organization_id: str = Field(min_length=1, max_length=100)
+    role: str = Field(default="applicant", pattern="^(applicant|reviewer|admin)$")
+
+
+class BatchReviewRequest(BaseModel):
+    application_ids: list[str] | None = None
+    status: str | None = Field(default="ready_for_review", max_length=100)
+    limit: int = Field(default=12, ge=1, le=250)
+    shortlist_size: int = Field(default=5, ge=1, le=100)
+
+
 security = HTTPBearer(auto_error=False)
 
 
+class LoginRateLimiter:
+    """In-memory limiter for login brute-force attempts per username."""
+
+    def __init__(self, max_attempts: int = 8, window_minutes: int = 10) -> None:
+        self.max_attempts = max_attempts
+        self.window = timedelta(minutes=window_minutes)
+        self._attempts: dict[str, list[datetime]] = {}
+
+    def _prune(self, username: str, now: datetime) -> None:
+        attempts = self._attempts.get(username, [])
+        fresh_attempts = [stamp for stamp in attempts if now - stamp <= self.window]
+        if fresh_attempts:
+            self._attempts[username] = fresh_attempts
+        elif username in self._attempts:
+            del self._attempts[username]
+
+    def allow(self, username: str) -> bool:
+        now = datetime.now(timezone.utc)
+        self._prune(username, now)
+        return len(self._attempts.get(username, [])) < self.max_attempts
+
+    def record_failure(self, username: str) -> None:
+        now = datetime.now(timezone.utc)
+        self._prune(username, now)
+        self._attempts.setdefault(username, []).append(now)
+
+    def clear(self, username: str) -> None:
+        self._attempts.pop(username, None)
+
+
+def _maybe_bootstrap_admin(repository: ApplicationRepository) -> None:
+    username = os.getenv("BOOTSTRAP_ADMIN_USERNAME")
+    password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
+    organization_id = os.getenv("BOOTSTRAP_ADMIN_ORGANIZATION_ID", "system")
+    if not username or not password:
+        return
+    if repository.get_user_by_username(username) is not None:
+        return
+    repository.create_user(
+        user_id=f"admin-{uuid4().hex}",
+        username=username,
+        password=password,
+        organization_id=organization_id,
+        role="admin",
+    )
+
+
 def create_app(
-    repository: SQLiteApplicationRepository | None = None,
+    repository: ApplicationRepository | None = None,
     jwt_secret: str | None = None,
 ) -> FastAPI:
     repository = repository or SQLiteApplicationRepository(
@@ -53,6 +118,8 @@ def create_app(
     )
     app.state.repository = repository
     app.state.jwt_secret = jwt_secret or os.getenv("JWT_SECRET_KEY")
+    app.state.login_limiter = LoginRateLimiter()
+    _maybe_bootstrap_admin(repository)
 
     def current_user(
         credentials: HTTPAuthorizationCredentials | None = Depends(security),
@@ -108,14 +175,40 @@ def create_app(
     def login(request: LoginRequest) -> dict[str, Any]:
         if not app.state.jwt_secret:
             raise HTTPException(status_code=503, detail="Authentication is not configured")
+        username = request.username.strip().lower()
+        if not app.state.login_limiter.allow(username):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Try again later.",
+            )
         user = repository.authenticate_user(request.username, request.password)
         if user is None:
+            app.state.login_limiter.record_failure(username)
             raise HTTPException(status_code=401, detail="Invalid username or password")
+        app.state.login_limiter.clear(username)
         return {
             "access_token": create_access_token(user, app.state.jwt_secret),
-            "token_type": "bearer",
+            # OAuth2 token type literal, not a credential.
+            "token_type": "bearer",  # nosec B105
             "user": _to_json(user),
         }
+
+    @app.post("/auth/users", status_code=201)
+    def create_user(
+        request: CreateUserRequest,
+        _: User = Depends(require_role("admin")),
+    ) -> dict[str, Any]:
+        try:
+            created = repository.create_user(
+                user_id=f"user-{uuid4().hex}",
+                username=request.username.strip().lower(),
+                password=request.password,
+                organization_id=request.organization_id.strip(),
+                role=request.role,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"user": _to_json(created)}
 
     @app.post("/applications/{application_id}", status_code=201)
     def create_or_update_application(
@@ -149,6 +242,22 @@ def create_app(
         if state is None:
             raise HTTPException(status_code=404, detail="Application not found")
         return _application_response(application_id, state)
+
+    @app.get("/applications")
+    def list_applications(
+        status: str | None = None,
+        limit: int = 50,
+        user: User = Depends(current_user),
+    ) -> dict[str, Any]:
+        if limit < 1 or limit > 250:
+            raise HTTPException(status_code=400, detail="limit must be between 1 and 250")
+        summaries = repository.list_application_summaries(
+            organization_id=None if user.role == "admin" else user.organization_id,
+            owner_id=user.user_id if user.role == "applicant" else None,
+            status=status,
+            limit=limit,
+        )
+        return {"applications": [asdict(item) for item in summaries]}
 
     @app.post("/applications/{application_id}/follow-ups")
     def answer_follow_up(
@@ -196,6 +305,38 @@ def create_app(
     ) -> dict[str, Any]:
         can_access(application_id, user)
         return {"reviews": repository.list_reviews(application_id)}
+
+    @app.post("/reviewer/batch-review")
+    def batch_review(
+        request: BatchReviewRequest,
+        user: User = Depends(require_role("reviewer", "admin")),
+    ) -> dict[str, Any]:
+        if request.application_ids:
+            app_ids = request.application_ids
+        else:
+            summaries = repository.list_application_summaries(
+                organization_id=None if user.role == "admin" else user.organization_id,
+                status=request.status,
+                limit=request.limit,
+            )
+            app_ids = [item.application_id for item in summaries]
+
+        applications: list[tuple[str, ApplicationState]] = []
+        for application_id in app_ids:
+            can_access(application_id, user)
+            state = repository.get_application(application_id)
+            if state is None:
+                continue
+            applications.append((application_id, state))
+
+        batch = review_batch(applications)
+        for result in batch.results:
+            repository.save_review(result, actor=user.username)
+        shortlist = list(batch.shortlist[:request.shortlist_size])
+        return {
+            "ranked_results": [_to_json(item) for item in batch.results],
+            "shortlist": [_to_json(item) for item in shortlist],
+        }
 
     return app
 

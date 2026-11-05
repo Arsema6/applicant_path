@@ -354,3 +354,28 @@ def test_repository_rejects_review_for_unknown_application():
             raise AssertionError("Review for unknown application was accepted")
     finally:
         path.unlink(missing_ok=True)
+
+
+def test_repository_lists_application_summaries_with_latest_review():
+    path = Path.cwd() / f".test-applications-{uuid4().hex}.sqlite3"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        state = create_application()
+        ingest_evidence(state, _reviewable_evidence())
+        repository.save_application(
+            "app-3",
+            state,
+            actor="applicant",
+            owner_id="user-1",
+            organization_id="org-1",
+        )
+        result = review_application("app-3", state)
+        repository.save_review(result)
+
+        summaries = repository.list_application_summaries(organization_id="org-1", limit=10)
+        assert summaries
+        assert summaries[0].application_id == "app-3"
+        assert summaries[0].latest_review_recommendation == result.recommendation
+        assert summaries[0].latest_review_score == result.total_score
+    finally:
+        path.unlink(missing_ok=True)

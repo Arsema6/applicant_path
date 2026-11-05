@@ -426,18 +426,24 @@ Core endpoints:
 
 ```text
 GET  /health
+GET  /applications
 POST /applications/{id}
 GET  /applications/{id}
 POST /applications/{id}/follow-ups
 POST /applications/{id}/review
 GET  /applications/{id}/events
 GET  /applications/{id}/reviews
+POST /reviewer/batch-review
 POST /auth/login
+POST /auth/users
 ```
 
 The API uses the same domain modules as the Streamlit interface, so validation,
 contradiction handling, eligibility, scoring, and persistence do not diverge
 between clients.
+
+For UI integration, `ui/api_client.py` provides a thin authenticated client so
+Streamlit screens can call the API instead of mutating local workflow state.
 
 ### Authentication and roles
 
@@ -446,11 +452,26 @@ The API uses signed bearer tokens and organization-scoped roles:
 - `applicant`: can create and update owned applications.
 - `reviewer`: can review applications in the same organization.
 - `admin`: can access all applications.
+- `admin`: can provision users via `POST /auth/users`.
 
 Set `JWT_SECRET_KEY` to a long random value before running the API. Passwords
 are hashed with `scrypt`; plaintext passwords are never stored. This is a
 baseline implementation, not a replacement for an identity provider in a
 large deployment.
+
+Login has a built-in brute-force throttle (failed-attempt window limiter) and
+token verification rejects invalid and expired signatures.
+
+### Reviewer operations
+
+Reviewer and admin roles can use:
+
+- `GET /applications` to list organization-scoped application summaries.
+- `POST /reviewer/batch-review` to score a batch and return ranked shortlist
+  candidates with deterministic reviewer justifications.
+
+These endpoints enable reviewer-dashboard and queue workflows without moving
+scoring logic into the client layer.
 
 ## Persistence and auditability
 
@@ -464,6 +485,31 @@ domain workflow to Streamlit or a database vendor. It stores:
 Use `SQLiteApplicationRepository("applications.sqlite3")` for local
 development. The repository interface is intentionally small so a PostgreSQL
 adapter can replace it later without changing the domain modules.
+
+`domain/repository.py` defines the repository seam used by the API. SQLite is
+the current adapter; PostgreSQL and external object-storage adapters can follow
+the same interface without changing reviewer or intake workflows.
+
+## Evaluation fixtures and metrics
+
+`evaluation/fixtures.py` includes multilingual baseline fixtures for Amharic
+and Oromo-style intake examples. `evaluation/metrics.py` now supports:
+
+- extraction accuracy and unsupported-claim rate;
+- contradiction precision/recall;
+- reviewer recommendation agreement.
+
+These metrics are deterministic and CI-safe, making them suitable for dataset
+regression checks before model or prompt updates.
+
+## CI quality gates
+
+CI now runs:
+
+- tests (`pytest -q`);
+- lint checks (`ruff check`);
+- type checks (`mypy`);
+- static security checks (`bandit`).
 
 ---
 

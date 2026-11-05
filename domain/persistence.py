@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from domain.application_state import ApplicationState, StateEvent
+from domain.application_state import ApplicationState
 from domain.auth import User, hash_password, verify_password
-from domain.reviewer import BatchReview, ReviewResult
+from domain.repository import ApplicationSummary
+from domain.reviewer import ReviewResult
 
 
 def _now() -> str:
@@ -32,6 +33,47 @@ class AuditEvent:
     fields: tuple[str, ...]
     details: dict[str, Any]
     created_at: str
+
+
+_SUMMARY_SELECT = """
+SELECT
+    applications.application_id,
+    applications.status,
+    applications.owner_id,
+    applications.organization_id,
+    applications.updated_at,
+    latest.recommendation AS latest_review_recommendation,
+    latest.total_score AS latest_review_score,
+    latest.maximum_score AS latest_review_maximum
+FROM applications
+LEFT JOIN (
+    SELECT
+        reviews.application_id,
+        json_extract(reviews.result_json, '$.recommendation') AS recommendation,
+        json_extract(reviews.result_json, '$.total_score') AS total_score,
+        json_extract(reviews.result_json, '$.maximum_score') AS maximum_score
+    FROM reviews
+    INNER JOIN (
+        SELECT application_id, MAX(review_id) AS max_review_id
+        FROM reviews
+        GROUP BY application_id
+    ) latest_review
+    ON latest_review.application_id = reviews.application_id
+    AND latest_review.max_review_id = reviews.review_id
+) latest
+ON latest.application_id = applications.application_id
+"""
+
+_SUMMARY_QUERY_BY_FILTER = {
+    0: _SUMMARY_SELECT + "ORDER BY applications.updated_at DESC LIMIT ?",
+    1: _SUMMARY_SELECT + "WHERE applications.organization_id = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    2: _SUMMARY_SELECT + "WHERE applications.owner_id = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    3: _SUMMARY_SELECT + "WHERE applications.organization_id = ? AND applications.owner_id = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    4: _SUMMARY_SELECT + "WHERE applications.status = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    5: _SUMMARY_SELECT + "WHERE applications.organization_id = ? AND applications.status = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    6: _SUMMARY_SELECT + "WHERE applications.owner_id = ? AND applications.status = ? ORDER BY applications.updated_at DESC LIMIT ?",
+    7: _SUMMARY_SELECT + "WHERE applications.organization_id = ? AND applications.owner_id = ? AND applications.status = ? ORDER BY applications.updated_at DESC LIMIT ?",
+}
 
 
 class SQLiteApplicationRepository:
@@ -162,6 +204,24 @@ class SQLiteApplicationRepository:
             row["role"],
         )
 
+    def get_user_by_username(self, username: str) -> User | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT user_id, username, organization_id, role
+                FROM users WHERE username = ?
+                """,
+                (username,),
+            ).fetchone()
+        if row is None:
+            return None
+        return User(
+            row["user_id"],
+            row["username"],
+            row["organization_id"],
+            row["role"],
+        )
+
     def save_application(
         self,
         application_id: str,
@@ -264,6 +324,47 @@ class SQLiteApplicationRepository:
         if row is None:
             return None
         return row["owner_id"], row["organization_id"]
+
+    def list_application_summaries(
+        self,
+        *,
+        organization_id: str | None = None,
+        owner_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[ApplicationSummary]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        where_key = 0
+        params: list[Any] = []
+        if organization_id is not None:
+            where_key |= 1
+            params.append(organization_id)
+        if owner_id is not None:
+            where_key |= 2
+            params.append(owner_id)
+        if status is not None:
+            where_key |= 4
+            params.append(status)
+        params.append(limit)
+
+        with self._connect() as connection:
+            query = _SUMMARY_QUERY_BY_FILTER[where_key]
+            rows = connection.execute(query, params).fetchall()
+
+        return [
+            ApplicationSummary(
+                application_id=row["application_id"],
+                status=row["status"],
+                owner_id=row["owner_id"],
+                organization_id=row["organization_id"],
+                updated_at=row["updated_at"],
+                latest_review_recommendation=row["latest_review_recommendation"],
+                latest_review_score=row["latest_review_score"],
+                latest_review_maximum=row["latest_review_maximum"],
+            )
+            for row in rows
+        ]
 
     def record_event(
         self,
