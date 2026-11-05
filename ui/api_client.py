@@ -48,6 +48,15 @@ class APIClient:
     def review_application(self, application_id: str) -> dict[str, Any]:
         return self._request("POST", f"/applications/{application_id}/review")
 
+    def get_application(self, application_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/applications/{application_id}")
+
+    def get_reviews(self, application_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/applications/{application_id}/reviews")
+
+    def get_events(self, application_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/applications/{application_id}/events")
+
     def list_applications(self, status: str | None = None, limit: int = 50) -> dict[str, Any]:
         params: dict[str, Any] = {"limit": limit}
         if status:

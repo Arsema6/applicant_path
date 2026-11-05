@@ -445,6 +445,17 @@ between clients.
 For UI integration, `ui/api_client.py` provides a thin authenticated client so
 Streamlit screens can call the API instead of mutating local workflow state.
 
+Run the standalone reviewer dashboard with:
+
+```bash
+streamlit run reviewer_app.py
+```
+
+The main `app.py` also exposes the same dashboard through its **Workspace**
+selector. The standalone entry point is useful for reviewer deployments
+because it does not initialize applicant-side AI providers until they are
+needed.
+
 ### Authentication and roles
 
 The API uses signed bearer tokens and organization-scoped roles:

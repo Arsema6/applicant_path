@@ -20,6 +20,7 @@ from agents.form_integration import (
     validate_evidence,
     resolve_followup_value,
 )
+from ui.reviewer_dashboard import render_reviewer_dashboard
 
 
 # =========================================================
@@ -949,6 +950,21 @@ for key, default in DEFAULT_STATE.items():
     if key not in st.session_state:
 
         st.session_state[key] = default
+
+
+# =========================================================
+# WORKSPACE
+# =========================================================
+
+workspace = st.sidebar.radio(
+    "Workspace",
+    ["Applicant intake", "Reviewer dashboard"],
+    key="workspace",
+)
+
+if workspace == "Reviewer dashboard":
+    render_reviewer_dashboard()
+    st.stop()
 
 
 # =========================================================
