@@ -2,12 +2,20 @@ from agents.form_integration import validate_evidence, resolve_followup_value
 from domain.contradictions import detect_contradictions
 from domain.eligibility import evaluate_eligibility
 from domain.validation import validate_application
+from domain.application_state import (
+    create_application,
+    find_gaps,
+    ingest_evidence,
+    record_follow_up_answer,
+    refresh_status,
+)
 from models.schema import (
     CountEvidence,
     MoneyEvidence,
     PercentageEvidence,
     YearsEvidence,
 )
+from models.field_definitions import FIELD_DEFINITIONS
 
 
 def test_validate_evidence_flags_invalid_numeric_field():
@@ -135,3 +143,78 @@ def test_typed_evidence_rejects_invalid_ranges():
             pass
         else:
             raise AssertionError(f"{model.__name__} accepted invalid value {value}")
+
+
+def test_application_state_starts_with_explicit_missing_fields():
+    state = create_application()
+
+    assert state.status == "draft"
+    assert state.evidence["company_name"]["status"] == "missing"
+    assert len(find_gaps(state)) > 0
+
+
+def test_ingesting_conflicting_evidence_preserves_contradiction():
+    state = create_application()
+    ingest_evidence(state, {"company_name": _established("First Name")})
+    ingest_evidence(state, {"company_name": _established("Second Name")})
+
+    assert state.evidence["company_name"]["status"] == "contradictory"
+    assert state.events[-1].event_type == "evidence_ingested"
+
+
+def test_follow_up_answer_and_refresh_reaches_ready_state():
+    state = create_application()
+    complete_evidence = {
+        field: _established(
+            50
+            if field.endswith("_percent")
+            else 1
+            if field.startswith(
+                ("sales_", "employees_", "female_employees_", "youth_employees_")
+            )
+            or field in {"jobs_to_create", "local_raw_material_percentage"}
+            else 5
+            if field == "years_in_operation"
+            else "Provided"
+        )
+        for field in FIELD_DEFINITIONS
+    }
+    required = {
+        "company_name": "Almaz Spice Mill",
+        "registration_number": "12345/2020",
+        "address": "Bekoji Tera",
+        "mobile_number": "+251911000000",
+        "email": "hello@example.com",
+        "business_organization": "Private Limited Company",
+        "years_in_operation": 5,
+        "business_type": "Spice Milling",
+        "company_overview": "Spice milling and packaging.",
+        "market_overview": "Local shops.",
+        "motivation_to_apply": "Increase production.",
+        "personal_involvement": "Owner.",
+        "short_term_goals": "Buy equipment.",
+        "long_term_goals": "Grow the business.",
+        "products_services": "Berbere.",
+        "problems_to_address": "Limited capacity.",
+        "social_environmental_impact": "Employs local women.",
+        "occupational_safety_health": "Uses protective equipment.",
+    }
+    complete_evidence.update(
+        {field: _established(value) for field, value in required.items()}
+    )
+    ingest_evidence(state, complete_evidence)
+    refresh_status(state)
+
+    assert state.status == "ready_for_review"
+    assert find_gaps(state) == []
+
+
+def test_follow_up_answer_rejects_unknown_field():
+    state = create_application()
+
+    try:
+        record_follow_up_answer(state, "not_a_field", "value")
+    except ValueError as error:
+        assert "Unknown application field" in str(error)
+    else:
+        raise AssertionError("Unknown field was accepted")

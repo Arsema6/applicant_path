@@ -369,13 +369,28 @@ impact-application-ai/
 │   └── voice_followup_agent.py
 │
 ├── models/
+│   ├── field_definitions.py
 │   └── schema.py
+│
+├── domain/
+│   ├── application_state.py
+│   ├── contradictions.py
+│   ├── eligibility.py
+│   └── validation.py
 │
 ├── .env
 ├── .gitignore
 ├── requirements.txt
 └── README.md
 ```
+
+## Domain workflow
+
+The application workflow is intentionally separate from Streamlit and AI
+providers. `domain/application_state.py` owns evidence ingestion, gap
+detection, follow-up answers, validation, and readiness transitions. This
+keeps the interface layer replaceable while preserving evidence and
+contradictions for applicant or reviewer inspection.
 
 ---
 
