@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from domain.application_state import ApplicationState, StateEvent
+from domain.auth import User, hash_password, verify_password
 from domain.reviewer import BatchReview, ReviewResult
 
 
@@ -62,8 +63,19 @@ class SQLiteApplicationRepository:
                     application_id TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
                     evidence_json TEXT NOT NULL,
+                    owner_id TEXT,
+                    organization_id TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    organization_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('applicant', 'reviewer', 'admin')),
+                    created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS application_events (
@@ -91,12 +103,72 @@ class SQLiteApplicationRepository:
                     ON reviews(application_id, review_id);
                 """
             )
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(applications)")
+            }
+            if "owner_id" not in columns:
+                connection.execute("ALTER TABLE applications ADD COLUMN owner_id TEXT")
+            if "organization_id" not in columns:
+                connection.execute("ALTER TABLE applications ADD COLUMN organization_id TEXT")
+
+    def create_user(
+        self,
+        user_id: str,
+        username: str,
+        password: str,
+        organization_id: str,
+        role: str = "applicant",
+    ) -> User:
+        if role not in {"applicant", "reviewer", "admin"}:
+            raise ValueError("Unsupported user role")
+        timestamp = _now()
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO users
+                    (user_id, username, password_hash, organization_id, role, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        username,
+                        hash_password(password),
+                        organization_id,
+                        role,
+                        timestamp,
+                    ),
+                )
+        except sqlite3.IntegrityError as error:
+            raise ValueError("Username or user ID already exists") from error
+        return User(user_id, username, organization_id, role)
+
+    def authenticate_user(self, username: str, password: str) -> User | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT user_id, username, password_hash, organization_id, role
+                FROM users WHERE username = ?
+                """,
+                (username,),
+            ).fetchone()
+        if row is None or not verify_password(password, row["password_hash"]):
+            return None
+        return User(
+            row["user_id"],
+            row["username"],
+            row["organization_id"],
+            row["role"],
+        )
 
     def save_application(
         self,
         application_id: str,
         state: ApplicationState,
         actor: str = "system",
+        owner_id: str | None = None,
+        organization_id: str | None = None,
     ) -> None:
         """Create or update an application and append its new state events."""
 
@@ -113,19 +185,36 @@ class SQLiteApplicationRepository:
                 connection.execute(
                     """
                     INSERT INTO applications
-                    (application_id, status, evidence_json, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    (application_id, status, evidence_json, owner_id, organization_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (application_id, state.status, evidence_json, timestamp, timestamp),
+                    (
+                        application_id,
+                        state.status,
+                        evidence_json,
+                        owner_id,
+                        organization_id,
+                        timestamp,
+                        timestamp,
+                    ),
                 )
             else:
                 connection.execute(
                     """
                     UPDATE applications
-                    SET status = ?, evidence_json = ?, updated_at = ?
+                    SET status = ?, evidence_json = ?, updated_at = ?,
+                        owner_id = COALESCE(owner_id, ?),
+                        organization_id = COALESCE(organization_id, ?)
                     WHERE application_id = ?
                     """,
-                    (state.status, evidence_json, timestamp, application_id),
+                    (
+                        state.status,
+                        evidence_json,
+                        timestamp,
+                        owner_id,
+                        organization_id,
+                        application_id,
+                    ),
                 )
 
             for event in state.events:
@@ -162,6 +251,19 @@ class SQLiteApplicationRepository:
             evidence=json.loads(row["evidence_json"]),
             status=row["status"],
         )
+
+    def get_application_access(self, application_id: str) -> tuple[str | None, str | None] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT owner_id, organization_id
+                FROM applications WHERE application_id = ?
+                """,
+                (application_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return row["owner_id"], row["organization_id"]
 
     def record_event(
         self,

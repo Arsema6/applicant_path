@@ -432,11 +432,25 @@ POST /applications/{id}/follow-ups
 POST /applications/{id}/review
 GET  /applications/{id}/events
 GET  /applications/{id}/reviews
+POST /auth/login
 ```
 
 The API uses the same domain modules as the Streamlit interface, so validation,
 contradiction handling, eligibility, scoring, and persistence do not diverge
 between clients.
+
+### Authentication and roles
+
+The API uses signed bearer tokens and organization-scoped roles:
+
+- `applicant`: can create and update owned applications.
+- `reviewer`: can review applications in the same organization.
+- `admin`: can access all applications.
+
+Set `JWT_SECRET_KEY` to a long random value before running the API. Passwords
+are hashed with `scrypt`; plaintext passwords are never stored. This is a
+baseline implementation, not a replacement for an identity provider in a
+large deployment.
 
 ## Persistence and auditability
 
