@@ -376,6 +376,7 @@ impact-application-ai/
 │   ├── application_state.py
 │   ├── contradictions.py
 │   ├── eligibility.py
+│   ├── reviewer.py
 │   └── validation.py
 │
 ├── .env
@@ -391,6 +392,20 @@ providers. `domain/application_state.py` owns evidence ingestion, gap
 detection, follow-up answers, validation, and readiness transitions. This
 keeps the interface layer replaceable while preserving evidence and
 contradictions for applicant or reviewer inspection.
+
+## Reviewer workflow
+
+`domain/reviewer.py` provides a deterministic reviewer path:
+
+1. Apply the eligibility gate and high-severity exclusion rules.
+2. Route the application to a configurable scoring grid variant.
+3. Score each criterion with an evidence-linked reason.
+4. Return contradictions and open site-visit questions.
+5. Rank a batch with eligible, higher-scoring applications first.
+
+Arithmetic, routing, exclusions, and ranking are implemented as testable
+domain rules rather than hidden inside an AI prompt. A model can later assist
+with explanations, but it cannot silently change eligibility or scores.
 
 ---
 

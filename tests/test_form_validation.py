@@ -16,6 +16,7 @@ from models.schema import (
     YearsEvidence,
 )
 from models.field_definitions import FIELD_DEFINITIONS
+from domain.reviewer import review_application, review_batch
 
 
 def test_validate_evidence_flags_invalid_numeric_field():
@@ -218,3 +219,75 @@ def test_follow_up_answer_rejects_unknown_field():
         assert "Unknown application field" in str(error)
     else:
         raise AssertionError("Unknown field was accepted")
+
+
+def _reviewable_evidence(**overrides):
+    evidence = {
+        field: _established(
+            1
+            if field.startswith(("sales_", "employees_", "female_employees_", "youth_employees_"))
+            else 50
+            if field.endswith("_percent")
+            else 5
+            if field == "years_in_operation"
+            else "Established"
+        )
+        for field in FIELD_DEFINITIONS
+    }
+    evidence.update(
+        {
+            "company_name": _established("Almaz Spice Mill"),
+            "registration_number": _established("12345/2020"),
+            "address": _established("Bekoji Tera"),
+            "business_type": _established("Spice milling"),
+            "employees_current": _established(8),
+            "female_employees_current": _established(6),
+            "women_ownership_percent": _established(60),
+            "men_ownership_percent": _established(40),
+        }
+    )
+    evidence.update({field: _established(value) for field, value in overrides.items()})
+    return evidence
+
+
+def test_reviewer_routes_women_led_application_and_returns_breakdown():
+    result = review_application("app-1", _reviewable_evidence())
+
+    assert result.variant == "women_led_sme"
+    assert result.eligible is True
+    assert result.criterion_scores
+    assert result.recommendation == "shortlist"
+    assert result.justification
+
+
+def test_reviewer_excludes_contradictory_application():
+    evidence = _reviewable_evidence(
+        female_employees_current=10,
+        employees_current=3,
+    )
+
+    result = review_application("app-2", evidence)
+
+    assert result.eligible is False
+    assert result.recommendation == "reject"
+    assert any(item.code == "FEMALE_EMPLOYEES_CURRENT_EXCEEDS_TOTAL" for item in result.exclusions)
+    assert result.open_questions
+
+
+def test_batch_reviewer_ranks_shortlist_before_ineligible_application():
+    batch = review_batch(
+        [
+            ("low", _reviewable_evidence(company_name="Low")),
+            (
+                "blocked",
+                _reviewable_evidence(
+                    company_name="Blocked",
+                    employees_current=2,
+                    female_employees_current=4,
+                ),
+            ),
+        ]
+    )
+
+    assert [result.application_id for result in batch.results] == ["low", "blocked"]
+    assert batch.shortlist[0].application_id == "low"
