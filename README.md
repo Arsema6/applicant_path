@@ -376,6 +376,7 @@ impact-application-ai/
 │   ├── application_state.py
 │   ├── contradictions.py
 │   ├── eligibility.py
+│   ├── persistence.py
 │   ├── reviewer.py
 │   └── validation.py
 │
@@ -406,6 +407,19 @@ contradictions for applicant or reviewer inspection.
 Arithmetic, routing, exclusions, and ranking are implemented as testable
 domain rules rather than hidden inside an AI prompt. A model can later assist
 with explanations, but it cannot silently change eligibility or scores.
+
+## Persistence and auditability
+
+`domain/persistence.py` provides a SQLite repository without coupling the
+domain workflow to Streamlit or a database vendor. It stores:
+
+- The latest application status and evidence snapshot.
+- Append-only application events with actor, fields, and details.
+- Review snapshots, including criterion scores and recommendations.
+
+Use `SQLiteApplicationRepository("applications.sqlite3")` for local
+development. The repository interface is intentionally small so a PostgreSQL
+adapter can replace it later without changing the domain modules.
 
 ---
 

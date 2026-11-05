@@ -1,3 +1,6 @@
+from pathlib import Path
+from uuid import uuid4
+
 from agents.form_integration import validate_evidence, resolve_followup_value
 from domain.contradictions import detect_contradictions
 from domain.eligibility import evaluate_eligibility
@@ -17,6 +20,7 @@ from models.schema import (
 )
 from models.field_definitions import FIELD_DEFINITIONS
 from domain.reviewer import review_application, review_batch
+from domain.persistence import SQLiteApplicationRepository
 
 
 def test_validate_evidence_flags_invalid_numeric_field():
@@ -291,3 +295,62 @@ def test_batch_reviewer_ranks_shortlist_before_ineligible_application():
 
     assert [result.application_id for result in batch.results] == ["low", "blocked"]
     assert batch.shortlist[0].application_id == "low"
+
+
+def test_repository_round_trips_application_and_audits_state_events():
+    path = Path.cwd() / f".test-applications-{uuid4().hex}.sqlite3"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        state = create_application()
+        ingest_evidence(
+            state,
+            {"company_name": _established("Almaz Spice Mill")},
+            source="voice_note",
+        )
+
+        repository.save_application("app-1", state, actor="applicant")
+        restored = repository.get_application("app-1")
+
+        assert restored is not None
+        assert restored.evidence["company_name"]["value"] == "Almaz Spice Mill"
+        events = repository.list_events("app-1")
+        assert events[0].event_type == "evidence_ingested"
+        assert events[0].actor == "applicant"
+        assert state.events == []
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_repository_persists_review_snapshot_and_audit_event():
+    path = Path.cwd() / f".test-applications-{uuid4().hex}.sqlite3"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        state = create_application()
+        ingest_evidence(state, _reviewable_evidence())
+        repository.save_application("app-2", state)
+        result = review_application("app-2", state)
+
+        repository.save_review(result)
+
+        reviews = repository.list_reviews("app-2")
+        assert reviews[0]["result"]["recommendation"] == result.recommendation
+        assert reviews[0]["result"]["criterion_scores"]
+        assert repository.list_events("app-2")[-1].event_type == "review_recorded"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_repository_rejects_review_for_unknown_application():
+    path = Path.cwd() / f".test-applications-{uuid4().hex}.sqlite3"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        result = review_application("missing", _reviewable_evidence())
+
+        try:
+            repository.save_review(result)
+        except ValueError as error:
+            assert "does not exist" in str(error)
+        else:
+            raise AssertionError("Review for unknown application was accepted")
+    finally:
+        path.unlink(missing_ok=True)
