@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from api.app import create_app
 from domain.auth import create_access_token
 from domain.persistence import SQLiteApplicationRepository
+from domain.storage import LocalEvidenceStorage
 
 
 def _client(path: Path):
@@ -274,3 +275,58 @@ def test_api_readiness_rejects_missing_jwt_configuration():
         assert response.status_code == 503
     finally:
         path.unlink(missing_ok=True)
+
+
+def test_api_uploads_and_authorizes_evidence_download():
+    path = Path.cwd() / f".test-api-{uuid4().hex}.sqlite3"
+    evidence_root = Path.cwd() / f".test-evidence-{uuid4().hex}"
+    try:
+        repository = SQLiteApplicationRepository(path)
+        applicant = repository.create_user(
+            "user-1", "almaz", "strong-password", "org-1", "applicant"
+        )
+        reviewer = repository.create_user(
+            "user-2", "reviewer", "strong-password", "org-1", "reviewer"
+        )
+        client = TestClient(
+            create_app(
+                repository,
+                jwt_secret="test-secret-key-with-at-least-thirty-two-bytes",
+                evidence_storage=LocalEvidenceStorage(evidence_root),
+            )
+        )
+        applicant_token = client.post(
+            "/auth/login",
+            json={"username": applicant.username, "password": "strong-password"},
+        ).json()["access_token"]
+        reviewer_token = client.post(
+            "/auth/login",
+            json={"username": reviewer.username, "password": "strong-password"},
+        ).json()["access_token"]
+        create = client.post(
+            "/applications/app-evidence",
+            headers=_headers(applicant_token),
+            json={"evidence": {}},
+        )
+        assert create.status_code == 201
+
+        upload = client.post(
+            "/applications/app-evidence/evidence",
+            headers=_headers(applicant_token),
+            files={"file": ("licence.png", b"licence-data", "image/png")},
+        )
+        assert upload.status_code == 201
+        asset = upload.json()
+        assert asset["sha256"]
+
+        download = client.get(
+            f"/applications/app-evidence/evidence/{asset['asset_id']}",
+            headers=_headers(reviewer_token),
+        )
+        assert download.status_code == 200
+        assert download.content == b"licence-data"
+    finally:
+        import shutil
+
+        path.unlink(missing_ok=True)
+        shutil.rmtree(evidence_root, ignore_errors=True)

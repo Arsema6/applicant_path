@@ -57,6 +57,19 @@ class APIClient:
     def get_events(self, application_id: str) -> dict[str, Any]:
         return self._request("GET", f"/applications/{application_id}/events")
 
+    def upload_evidence(
+        self,
+        application_id: str,
+        filename: str,
+        content: bytes,
+        content_type: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/applications/{application_id}/evidence",
+            files={"file": (filename, content, content_type)},
+        )
+
     def list_applications(self, status: str | None = None, limit: int = 50) -> dict[str, Any]:
         params: dict[str, Any] = {"limit": limit}
         if status:

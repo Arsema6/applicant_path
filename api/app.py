@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -21,6 +22,7 @@ from domain.auth import User, create_access_token, decode_access_token
 from domain.persistence import SQLiteApplicationRepository
 from domain.repository import ApplicationRepository
 from domain.reviewer import review_application, review_batch
+from domain.storage import EvidenceAsset, EvidenceStorage, LocalEvidenceStorage
 
 
 class EvidenceRequest(BaseModel):
@@ -109,6 +111,7 @@ def _maybe_bootstrap_admin(repository: ApplicationRepository) -> None:
 def create_app(
     repository: ApplicationRepository | None = None,
     jwt_secret: str | None = None,
+    evidence_storage: EvidenceStorage | None = None,
 ) -> FastAPI:
     repository = repository or SQLiteApplicationRepository(
         os.getenv("APPLICATION_DATABASE_PATH", "applications.sqlite3")
@@ -119,6 +122,9 @@ def create_app(
         description="Evidence-grounded funding intake and reviewer workflow.",
     )
     app.state.repository = repository
+    app.state.evidence_storage = evidence_storage or LocalEvidenceStorage(
+        os.getenv("EVIDENCE_STORAGE_PATH", "evidence")
+    )
     app.state.jwt_secret = jwt_secret or os.getenv("JWT_SECRET_KEY")
     app.state.login_limiter = LoginRateLimiter()
     _maybe_bootstrap_admin(repository)
@@ -271,6 +277,77 @@ def create_app(
         if state is None:
             raise HTTPException(status_code=404, detail="Application not found")
         return _application_response(application_id, state)
+
+    @app.post("/applications/{application_id}/evidence", status_code=201)
+    def upload_evidence(
+        application_id: str,
+        file: UploadFile = File(...),
+        user: User = Depends(require_role("applicant", "reviewer", "admin")),
+    ) -> dict[str, Any]:
+        can_access(application_id, user)
+        if not file.filename or not file.content_type:
+            raise HTTPException(status_code=400, detail="Evidence filename and type are required")
+        try:
+            asset = app.state.evidence_storage.save(
+                application_id,
+                file.filename,
+                file.content_type,
+                file.file,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        finally:
+            file.file.close()
+        repository.record_event(
+            application_id,
+            "evidence_uploaded",
+            user.username,
+            details={
+                "asset_id": asset.asset_id,
+                "filename": asset.filename,
+                "content_type": asset.content_type,
+                "size_bytes": asset.size_bytes,
+                "sha256": asset.sha256,
+                "path": asset.path,
+            },
+        )
+        return _to_json(asset)
+
+    @app.get("/applications/{application_id}/evidence/{asset_id}")
+    def download_evidence(
+        application_id: str,
+        asset_id: str,
+        user: User = Depends(current_user),
+    ) -> FileResponse:
+        can_access(application_id, user)
+        assets = [
+            event.details
+            for event in repository.list_events(application_id)
+            if event.event_type == "evidence_uploaded"
+            and event.details.get("asset_id") == asset_id
+        ]
+        if not assets:
+            raise HTTPException(status_code=404, detail="Evidence asset not found")
+        details = assets[-1]
+        asset = EvidenceAsset(
+            asset_id=asset_id,
+            application_id=application_id,
+            filename=details["filename"],
+            content_type=details["content_type"],
+            size_bytes=details["size_bytes"],
+            sha256=details["sha256"],
+            path=details["path"],
+        )
+        try:
+            stream = app.state.evidence_storage.open(asset)
+            stream.close()
+        except (FileNotFoundError, ValueError) as error:
+            raise HTTPException(status_code=404, detail="Evidence asset not available") from error
+        return FileResponse(
+            asset.path,
+            media_type=asset.content_type,
+            filename=asset.filename,
+        )
 
     @app.get("/applications")
     def list_applications(

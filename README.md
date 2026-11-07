@@ -430,6 +430,8 @@ GET  /ready
 GET  /applications
 POST /applications/{id}
 GET  /applications/{id}
+POST /applications/{id}/evidence
+GET  /applications/{id}/evidence/{asset_id}
 POST /applications/{id}/follow-ups
 POST /applications/{id}/review
 GET  /applications/{id}/events
@@ -508,6 +510,12 @@ adapter can replace it later without changing the domain modules.
 `domain/repository.py` defines the repository seam used by the API. SQLite is
 the current adapter; PostgreSQL and external object-storage adapters can follow
 the same interface without changing reviewer or intake workflows.
+
+`domain/storage.py` defines the evidence-storage seam. The local adapter stores
+validated audio, image, and PDF uploads under `EVIDENCE_STORAGE_PATH`, records
+their SHA-256 digest in the audit trail, and prevents path traversal. A
+production deployment should replace it with an encrypted object-storage
+adapter while retaining the same upload/download interface.
 
 ## Evaluation fixtures and metrics
 
@@ -820,10 +828,10 @@ The applicant remains in control of the information and can review the final app
 * AI-generated extraction should remain reviewable by the applicant.
 * Internet connectivity is required for cloud AI services.
 * API availability and rate limits depend on the external services being used.
-* The API currently has no authentication; add organization-aware JWT/RBAC
-  before handling real applicant data.
 * SQLite is appropriate for local development and a single-node demo, not
   high-concurrency production deployment.
+* The default evidence adapter uses local disk; configure an encrypted object
+  storage adapter before handling sensitive uploads in production.
 
 ---
 
@@ -837,10 +845,10 @@ The applicant remains in control of the information and can review the final app
 * Evidence conflict resolution
 * Applicant identity verification
 * Funding-readiness scoring
-* Human reviewer dashboard
-* Persistent application history
-* Authentication and role-based access control
-* PostgreSQL storage and object storage for uploaded evidence
+* PostgreSQL storage adapter and managed database migrations
+* Encrypted cloud object storage with retention/deletion policies
+* External identity provider, refresh-token rotation, and MFA
+* Labeled multilingual evaluation dataset at production scale
 
 ## Evaluation and portfolio evidence
 
