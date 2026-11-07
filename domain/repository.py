@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from domain.application_state import ApplicationState
 from domain.auth import User
@@ -22,6 +22,7 @@ class ApplicationSummary:
     latest_review_maximum: float | None
 
 
+@runtime_checkable
 class ApplicationRepository(Protocol):
     def list_application_summaries(
         self,

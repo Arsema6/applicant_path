@@ -508,8 +508,10 @@ development. The repository interface is intentionally small so a PostgreSQL
 adapter can replace it later without changing the domain modules.
 
 `domain/repository.py` defines the repository seam used by the API. SQLite is
-the current adapter; PostgreSQL and external object-storage adapters can follow
-the same interface without changing reviewer or intake workflows.
+the local adapter. Set `DATABASE_URL` to use
+`PostgresApplicationRepository`; the API applies
+[migrations/001_initial.sql](./migrations/001_initial.sql) on startup. PostgreSQL
+is the recommended adapter for multi-instance deployments.
 
 `domain/storage.py` defines the evidence-storage seam. The local adapter stores
 validated audio, image, and PDF uploads under `EVIDENCE_STORAGE_PATH`, records
@@ -845,7 +847,6 @@ The applicant remains in control of the information and can review the final app
 * Evidence conflict resolution
 * Applicant identity verification
 * Funding-readiness scoring
-* PostgreSQL storage adapter and managed database migrations
 * Encrypted cloud object storage with retention/deletion policies
 * External identity provider, refresh-token rotation, and MFA
 * Labeled multilingual evaluation dataset at production scale
@@ -875,6 +876,25 @@ workflow. Build and run the API with:
 docker build -t impact-application-ai .
 docker run --env-file .env -p 8000:8000 impact-application-ai
 ```
+
+For PostgreSQL:
+
+```env
+DATABASE_URL=postgresql://user:password@db:5432/impact_applications
+```
+
+The application selects PostgreSQL when `DATABASE_URL` is set and otherwise
+uses SQLite for local development.
+
+An end-to-end local PostgreSQL stack is also available:
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL, applies the initial migration during API startup, and
+persists database and evidence volumes. Replace the development credentials
+before using this configuration outside a local environment.
 * Integration with additional funding platforms
 
 ---

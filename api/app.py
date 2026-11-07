@@ -20,6 +20,7 @@ from domain.application_state import (
 )
 from domain.auth import User, create_access_token, decode_access_token
 from domain.persistence import SQLiteApplicationRepository
+from domain.postgres_persistence import PostgresApplicationRepository
 from domain.repository import ApplicationRepository
 from domain.reviewer import review_application, review_batch
 from domain.storage import EvidenceAsset, EvidenceStorage, LocalEvidenceStorage
@@ -113,9 +114,15 @@ def create_app(
     jwt_secret: str | None = None,
     evidence_storage: EvidenceStorage | None = None,
 ) -> FastAPI:
-    repository = repository or SQLiteApplicationRepository(
-        os.getenv("APPLICATION_DATABASE_PATH", "applications.sqlite3")
-    )
+    if repository is None:
+        database_url = os.getenv("DATABASE_URL")
+        repository = (
+            PostgresApplicationRepository(database_url)
+            if database_url
+            else SQLiteApplicationRepository(
+                os.getenv("APPLICATION_DATABASE_PATH", "applications.sqlite3")
+            )
+        )
     app = FastAPI(
         title="Impact Application AI",
         version="1.0.0",

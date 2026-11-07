@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: impact_applications
+      POSTGRES_USER: impact
+      POSTGRES_PASSWORD: change-me-in-development
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U impact -d impact_applications"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://impact:change-me-in-development@db:5432/impact_applications
+      JWT_SECRET_KEY: change-me-to-a-long-random-secret
+      EVIDENCE_STORAGE_PATH: /app/evidence
+    ports:
+      - "8000:8000"
+    volumes:
+      - evidence_data:/app/evidence
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  evidence_data:
